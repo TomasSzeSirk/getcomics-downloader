@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Web front-end for getinfo.
+"""Web front-end for getinfo2 (public domain comics on Internet Archive).
 
 Same flow as main.py: search -> numbered results -> pick -> download.
 """
 import os
 import queue
+import re
 import threading
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from download import download_comics
+from download import download_comics, safe_filename
 from getinfo import GetComics
 
 DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "Downloads/Comics"))
@@ -21,14 +22,26 @@ jobs = []  # [{"title": str, "status": str}], newest last
 work = queue.Queue()
 
 
+def series_name(title: str) -> str:
+    # Kavita ignores files in the library root: one folder per series.
+    # "Exciting Comics 52 (1946)" -> "Exciting Comics"
+    name = re.sub(r"\(.*?\)|\[.*?\]", "", title)       # drop (1946), [scan info]
+    name = re.sub(r"\s(18|19|20)\d\d\s*$", "", name.strip())  # drop bare trailing year
+    name = re.sub(r"\s*(#|No\.?|v)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing issue
+    name = safe_filename(name).strip(" .-_")
+    return name or "Otros"
+
+
 def worker():
     # ponytail: one download at a time, in-memory history (lost on restart)
     while True:
         job, url = work.get()
         job["status"] = "descargando"
         try:
-            download_comics({url: job["title"]}, DOWNLOAD_DIR, prompt=False)
-            job["status"] = "listo"
+            folder = DOWNLOAD_DIR / series_name(job["title"])
+            folder.mkdir(parents=True, exist_ok=True)
+            download_comics({url: job["title"]}, folder, prompt=False)
+            job["status"] = f"listo → {folder.name}/"
         except Exception as e:
             job["status"] = f"error: {e}"
 
@@ -39,7 +52,7 @@ def num(value):
 
 PAGE = """<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GetComics.org Scrapper Wrapper</title>
+<title>GetComics.org Scrapper</title>
 <style>
 body{{font-family:system-ui,sans-serif;max-width:760px;margin:auto;padding:12px;background:#111;color:#eee}}
 input,button{{font-size:16px;padding:8px;margin:2px 0;background:#222;color:#eee;border:1px solid #444;border-radius:6px}}
@@ -47,7 +60,7 @@ input[type=text]{{width:100%;box-sizing:border-box}} .row{{display:flex;gap:6px}
 table{{width:100%;border-collapse:collapse}} td{{padding:8px 4px;border-bottom:1px solid #333}}
 a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#888;font-size:14px}}
 </style></head><body>
-<h2>GetComics.org Scrapper Wrapper</h2>
+<h2>GetComics.org Scrapper</h2>
 <form method="get" action="/">
 <input type="text" name="q" placeholder="Título" value="{q}">
 <div class="row">
@@ -59,7 +72,7 @@ a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#8
 </form>
 {body}
 {jobs}
-<p>Destino: {dest}</p>
+<p>Destino: {dest}/&lt;Serie&gt;/</p>
 </body></html>"""
 
 
@@ -74,6 +87,7 @@ def render_results(params):
     if not comics.comic_links:
         return f"<p>No hay resultados para '{escape(q)}' (página {page}).</p>"
 
+    # comic_links is keyed by download URL; page_links maps identifier -> title
     ids = {title: ident for ident, title in comics.page_links.items()}
     rows = []
     for i, (url, title) in enumerate(comics.comic_links.items(), 1):

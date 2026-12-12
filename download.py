@@ -2,6 +2,7 @@ import re
 import shutil
 import tempfile
 import textwrap
+import zipfile
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -123,7 +124,25 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
                 file.write(chunk)
                 progress.update(task_id, advance=len(chunk))
                 
+    fix_zip_permissions(temp_file)
     shutil.move(temp_file, destination)  # replace() fails across drives/volumes
+
+def fix_zip_permissions(path: Path):
+    # Some zips (Internet Archive's /compress) carry garbage Unix modes; readers
+    # like Kavita apply them on extract and end up unable to read the pages.
+    if not zipfile.is_zipfile(path):
+        return
+    with zipfile.ZipFile(path) as z:
+        if all((i.external_attr >> 16) & 0o400 or not i.external_attr >> 16 for i in z.infolist()):
+            return
+    fixed = path.with_name(path.name + ".fixed")
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(fixed, "w", zipfile.ZIP_STORED) as zout:
+        for info in sorted(zin.infolist(), key=lambda i: i.filename):
+            new = zipfile.ZipInfo(info.filename, info.date_time)
+            new.create_system = 3
+            new.external_attr = (0o40755 << 16) if info.is_dir() else (0o644 << 16)
+            zout.writestr(new, zin.read(info))
+    fixed.replace(path)
 
 def safe_filename(filename: str) -> str:
     return re.sub(r"[\\/\\:\\*\\?\\\"<>\\|]", "", filename)
