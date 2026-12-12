@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Web front-end for getinfo.
+
+Same flow as main.py: search -> numbered results -> pick -> download.
+"""
+import os
+import queue
+import threading
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
+
+from download import download_comics
+from getinfo import GetComics
+
+DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "Downloads/Comics"))
+PORT = int(os.environ.get("PORT", "5001"))
+
+jobs = []  # [{"title": str, "status": str}], newest last
+work = queue.Queue()
+
+
+def worker():
+    # ponytail: one download at a time, in-memory history (lost on restart)
+    while True:
+        job, url = work.get()
+        job["status"] = "descargando"
+        try:
+            download_comics({url: job["title"]}, DOWNLOAD_DIR, prompt=False)
+            job["status"] = "listo"
+        except Exception as e:
+            job["status"] = f"error: {e}"
+
+
+def num(value):
+    return int(value) if value and value.strip().isdigit() else None
+
+
+PAGE = """<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GetComics.org Scrapper Wrapper</title>
+<style>
+body{{font-family:system-ui,sans-serif;max-width:760px;margin:auto;padding:12px;background:#111;color:#eee}}
+input,button{{font-size:16px;padding:8px;margin:2px 0;background:#222;color:#eee;border:1px solid #444;border-radius:6px}}
+input[type=text]{{width:100%;box-sizing:border-box}} .row{{display:flex;gap:6px}} .row input{{width:100%}}
+table{{width:100%;border-collapse:collapse}} td{{padding:8px 4px;border-bottom:1px solid #333}}
+a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#888;font-size:14px}}
+</style></head><body>
+<h2>GetComics.org Scrapper Wrapper</h2>
+<form method="get" action="/">
+<input type="text" name="q" placeholder="Título" value="{q}">
+<div class="row">
+<input name="date" inputmode="numeric" placeholder="Desde año" value="{date}">
+<input name="results" inputmode="numeric" placeholder="Resultados" value="{results}">
+</div>
+<input type="hidden" name="search" value="1">
+<button>Buscar</button>
+</form>
+{body}
+{jobs}
+<p>Destino: {dest}</p>
+</body></html>"""
+
+
+def render_results(params):
+    q = params.get("q", "")
+    page = num(params.get("page")) or 1
+    comics = GetComics(q, num(params.get("results")) or 15, False)
+    comics.page = page
+    comics.find_pages(date=num(params.get("date")))
+    comics.get_download_links()
+
+    if not comics.comic_links:
+        return f"<p>No hay resultados para '{escape(q)}' (página {page}).</p>"
+
+    ids = {title: ident for ident, title in comics.page_links.items()}
+    rows = []
+    for i, (url, title) in enumerate(comics.comic_links.items(), 1):
+        source = url
+        item = f"{ids.get(title, '')}"
+        rows.append(f'<tr><td><input type="checkbox" name="item" value="{escape(url)}\t{escape(title)}"></td>'
+                    f'<td>{i}</td><td>{escape(title)}<br><a class="dim" href="{escape(item)}" target="_blank">ver en GetComics.org</a></td>')
+    next_url = "/?" + urlencode({**params, "page": page + 1})
+    return (f'<h3>Resultados para: {escape(q) or "recientes"} (página {page})</h3>'
+            f'<form method="post" action="/download"><table>{"".join(rows)}</table>'
+            f'<button>Descargar selección</button> <a href="{escape(next_url)}">Página siguiente →</a></form>')
+
+
+def render_jobs():
+    if not jobs:
+        return ""
+    items = "".join(f"<li>{escape(j['title'])} — {escape(j['status'])}</li>" for j in reversed(jobs[-20:]))
+    return f'<h3>Descargas <a class="dim" href="/">(actualizar)</a></h3><ul>{items}</ul>'
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_html(self, html, status=200):
+        data = html.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path != "/":
+            return self.send_html("No encontrado", 404)
+        params = {k: v[0] for k, v in parse_qs(url.query).items()}
+        try:
+            body = render_results(params) if "search" in params else ""
+        except Exception as e:
+            body = f"<p>Error buscando: {escape(str(e))}</p>"
+        self.send_html(PAGE.format(
+            q=escape(params.get("q", "")), date=escape(params.get("date", "")),
+            results=escape(params.get("results", "")), body=body, jobs=render_jobs(),
+            dest=escape(str(DOWNLOAD_DIR))))
+
+    def do_POST(self):
+        if self.path != "/download":
+            return self.send_html("No encontrado", 404)
+        length = int(self.headers.get("Content-Length", 0))
+        form = parse_qs(self.rfile.read(length).decode())
+        for value in form.get("item", []):
+            url, _, title = value.partition("\t")
+            job = {"title": title or url, "status": "en cola"}
+            jobs.append(job)
+            work.put((job, url))
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=worker, daemon=True).start()
+    print(f"Listening on :{PORT}, downloading to {DOWNLOAD_DIR}")
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

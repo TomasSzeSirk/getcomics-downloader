@@ -88,8 +88,8 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
 
     response = requests.get(url, stream=True)
 
-    if response.history:
-        filename = Path(unquote(Path(response.url).name))
+    if response.history and filename.suffix.lower() not in (".cbz", ".cbr", ".cb7", ".pdf", ".zip"):
+        filename = filename.parent / unquote(Path(response.url).name)
     destination = filename
     temp_file = Path(tempfile.gettempdir()) / filename.name
     
@@ -123,7 +123,7 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
                 file.write(chunk)
                 progress.update(task_id, advance=len(chunk))
                 
-    temp_file.replace(destination)
+    shutil.move(temp_file, destination)  # replace() fails across drives/volumes
 
 def safe_filename(filename: str) -> str:
     return re.sub(r"[\\/\\:\\*\\?\\\"<>\\|]", "", filename)

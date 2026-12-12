@@ -8,7 +8,7 @@ BASE_URL = "https://getcomics.org"
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 }
-
+#TODO: add filters for min/max issue numbers, and date filter for older weekly packs
 console = Console()
 
 class GetComics:
@@ -22,7 +22,7 @@ class GetComics:
         self.comic_links = {}
 
     def find_pages(self, date=None):
-        url = f"{BASE_URL}/page/{self.page}?s={quote(self.query)}"
+        url = f"{BASE_URL}/page/{self.page}?s={quote(self.query)}" #TODO: scrap weekly packs for last comics + date filter for older weekly packs
 
         try:
             if self.verbose:
