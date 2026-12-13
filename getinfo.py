@@ -1,9 +1,14 @@
+from asyncio import log
+
 import requests
 from urllib.parse import quote
 from bs4 import BeautifulSoup
 from rich.console import Console
+import re
+from itertools import chain
 
 BASE_URL = "https://getcomics.org"
+MAIN_PATTERNS = ("getcomics.org/download", "getcomics.org/dlds/", "getcomics.org/dls/")
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -14,7 +19,6 @@ console = Console()
 class GetComics:
     def __init__(self, query: str, results: str, verbose: bool):
         self.query = query
-        # self.tag = tag
         self.num_results_desired = results
         self.verbose = verbose
         self.page = 1
@@ -22,7 +26,7 @@ class GetComics:
         self.comic_links = {}
 
     def find_pages(self, date=None):
-        url = f"{BASE_URL}/page/{self.page}?s={quote(self.query)}" #TODO: scrap weekly packs for last comics + date filter for older weekly packs
+        url = f"{BASE_URL}/page/{self.page}?s={quote(self.query)}" #TODO: scrap weekly packs for last comics + date filter for older weekly packs and min/max year filter
 
         try:
             if self.verbose:
@@ -60,34 +64,46 @@ class GetComics:
 
         self.page += 1
 
+    def link_kind(self, tag):
+        href_l = tag["href"].lower()
+        link_text = tag.get_text().upper()
+        label = f"{link_text} {tag.get('title', '').upper()}"
+        if (("DOWNLOAD NOW" in label or "MAIN SERVER" in link_text)
+                and any(p in href_l for p in MAIN_PATTERNS)):
+            return "main"
+        if "MEDIAFIRE" in label or "mediafire.com" in href_l:
+            return "mediafire"
+
+    def row_has_main(self, tag):
+        # Sube desde el MediaFire hasta el primer bloque con otro link Main/MediaFire.
+        # Main sin otro MediaFire = misma fila. Otro MediaFire = ya es otra fila.
+        for parent in tag.parents:
+            kinds = {self.link_kind(a) for a in parent.find_all("a", href=True) if a["href"] != tag["href"]}
+            if kinds & {"main", "mediafire"}:
+                return "mediafire" not in kinds
+        return False
+
+
     def get_download_links(self):
         for url, title in self.page_links.items():
             try:
                 if self.verbose:
                     console.print(f"Opening page {url}")
                 response = requests.get(url, headers=HEADERS, timeout=15)
+                response.raise_for_status()
             except Exception as e:
-                console.print(f"Error contacting URL: {url}")
-                console.print(e)
+                console.print(f"Error contacting URL: {url}\n{e}")
                 continue
 
             soup = BeautifulSoup(response.text, "html.parser")
-            all_links = soup.find_all("a", href=True)
-            direct_links_found = False
-            for tag in all_links:
-                href = tag['href']
-                link_text = tag.get_text().upper()
-                link_title = tag.get('title', '').upper()
-                if "DOWNLOAD NOW" in link_text or "DOWNLOAD NOW" in link_title or "MAIN SERVER" in link_text:
-                    if "getcomics.org/download" in href or "getcomics.org/dlds/" in href or "getcomics.org/dls/" in href:
-                        self.comic_links[href] = title
-                        direct_links_found = True
-            if not direct_links_found:
-                for tag in all_links:
-                    href = tag['href']
-                    link_text = tag.get_text().upper()
-                    link_title = tag.get('title', '').upper()
-                    if "MEDIAFIRE" in link_text or "MEDIAFIRE" in link_title:
-                        self.comic_links[f"_MEDIAFIRE_{href}"] = title
-            if not self.comic_links and self.verbose:
+            before = len(self.comic_links)
+
+            for tag in soup.find_all("a", href=True):
+                kind = self.link_kind(tag)
+                if kind == "main":
+                    self.comic_links.setdefault(tag["href"], title)
+                elif kind == "mediafire" and not self.row_has_main(tag):   # MediaFire solo si su fila no tiene Main
+                    self.comic_links.setdefault(f"_MEDIAFIRE_{tag['href']}", title)
+
+            if self.verbose and len(self.comic_links) == before:
                 console.print(f"No link found: {url}")
