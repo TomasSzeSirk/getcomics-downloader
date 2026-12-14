@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from download import download_comics, safe_filename
-from getinfo import GetComics
+from getinfo2 import GetComics
 
 DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "Downloads/Comics"))
 PORT = int(os.environ.get("PORT", "5001"))
@@ -24,9 +24,11 @@ work = queue.Queue()
 
 def series_name(title: str) -> str:
     # Kavita ignores files in the library root: one folder per series.
-    # "Exciting Comics 52 (1946)" -> "Exciting Comics"
+    # "Exciting Comics Vol 52 - Vol 58 (1946)" -> "Exciting Comics"
+    # "The Amazing Spider-Man #1 (1963)" -> "The Amazing Spider-Man"
     name = re.sub(r"\(.*?\)|\[.*?\]", "", title)       # drop (1946), [scan info]
     name = re.sub(r"\s(18|19|20)\d\d\s*$", "", name.strip())  # drop bare trailing year
+    name = re.sub(r"\s*(Vol|Volume)\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing volume
     name = re.sub(r"\s*(#|No\.?|v)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing issue
     name = safe_filename(name).strip(" .-_")
     return name or "Otros"
@@ -60,6 +62,7 @@ input[type=text]{{width:100%;box-sizing:border-box}} .row{{display:flex;gap:6px}
 table{{width:100%;border-collapse:collapse}} td{{padding:8px 4px;border-bottom:1px solid #333}}
 a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#888;font-size:14px}}
 </style></head><body>
+<button type="button" onclick="history.back()">← Volver</button>
 <h2>GetComics.org Scrapper</h2>
 <form method="get" action="/">
 <input type="text" name="q" placeholder="Título" value="{q}">
@@ -91,14 +94,15 @@ def render_results(params):
     ids = {title: ident for ident, title in comics.page_links.items()}
     rows = []
     for i, (url, title) in enumerate(comics.comic_links.items(), 1):
-        source = url
         item = f"{ids.get(title, '')}"
         rows.append(f'<tr><td><input type="checkbox" name="item" value="{escape(url)}\t{escape(title)}"></td>'
                     f'<td>{i}</td><td>{escape(title)}<br><a class="dim" href="{escape(item)}" target="_blank">ver en GetComics.org</a></td>')
     next_url = "/?" + urlencode({**params, "page": page + 1})
+    prev_url = "/?" + urlencode({**params, "page": page - 1})
+    prev_link = f'<a href="{escape(prev_url)}">← Página anterior</a> ' if page > 1 else ""
     return (f'<h3>Resultados para: {escape(q) or "recientes"} (página {page})</h3>'
             f'<form method="post" action="/download"><table>{"".join(rows)}</table>'
-            f'<button>Descargar selección</button> <a href="{escape(next_url)}">Página siguiente →</a></form>')
+            f'<button>Descargar selección</button> {prev_link}<a href="{escape(next_url)}">Página siguiente →</a></form>')
 
 
 def render_jobs():

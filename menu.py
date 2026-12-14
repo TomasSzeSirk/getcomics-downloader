@@ -126,7 +126,7 @@ def interactive_main_menu():
     if hasattr(args, 'download_path'):
         args.download_path = Path(args.download_path).expanduser()
     else:
-        args.download_path = Path("Downloads/Comics").expanduser()
+        args.download_path = Path("./Downloads/Comics").expanduser()
     args.min = None if not hasattr(args, 'min') else args.min
     args.max = None if not hasattr(args, 'max') else args.max
     args.results = 15 if not hasattr(args, 'results') else args.results

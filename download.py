@@ -1,10 +1,11 @@
+import os
 import re
 import shutil
 import tempfile
-import textwrap
 import zipfile
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
+import mediafire_dl
 
 import requests
 from rich.console import Console
@@ -29,20 +30,23 @@ def is_aria2c_available() -> bool:
 
 def download_comics(comic_links, download_path, verbose=False, prompt=True, use_aria2c=False):
     for i, (url, title) in enumerate(comic_links.items()):
-        if url.startswith("_MEDIAFIRE_"):
-            mediafire_url = url[url.index('http'):]
-            console.print(f"""{title}:
-Please download from the following Mediafire link:
-[link={mediafire_url}]{mediafire_url}[/link]""")
-            continue
-        
+        file_name: str
         if verbose:
             console.print(f"Downloading {title} from {url}")
 
+        if url.startswith("_MEDIAFIRE_"):
+            url = requests.head(url[url.index('http'):], allow_redirects=True).url
+            path = unquote(urlparse(url).path)
+            ext = next((e for s in reversed(path.split("/")) if (e := os.path.splitext(s)[1])), None)
+            if not ext:
+                ext = ".zip"
+            file_name = safe_filename(f"{title}{ext}")
+
         if "." not in url.rpartition("/")[-1]:
             url = requests.head(url, allow_redirects=True).url
-        
-        file_name = safe_filename(unquote(url.rpartition("/")[-1]))
+
+        if not file_name:
+            file_name = safe_filename(unquote(url.rpartition("/")[-1]))
         
         if not use_aria2c: # apply create_file_name if not using aria
             file_name = create_file_name(str(download_path / file_name))
@@ -87,6 +91,13 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
         except FileNotFoundError:
             console.print("[bold red]aria2c not found. Falling back to requests download.[/bold red]")
 
+    if "mediafire.com" in url:
+        console.print(f"[bold green]Downloading from MediaFire: {destination.name}[/bold green]")
+        mediafire_dl.download(url, str(temp_file), quiet=not verbose)
+        fix_zip_permissions(temp_file)
+        shutil.move(temp_file, destination)
+        return
+
     response = requests.get(url, stream=True)
 
     if response.history and filename.suffix.lower() not in (".cbz", ".cbr", ".cb7", ".pdf", ".zip"):
@@ -125,7 +136,7 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
                 progress.update(task_id, advance=len(chunk))
                 
     fix_zip_permissions(temp_file)
-    shutil.move(temp_file, destination)  # replace() fails across drives/volumes
+    shutil.move(temp_file, destination)
 
 def fix_zip_permissions(path: Path):
     # Some zips (Internet Archive's /compress) carry garbage Unix modes; readers
