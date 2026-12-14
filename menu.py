@@ -19,7 +19,7 @@ CONFIG_FILE = Path(".") / ".config.json"
 
 def save_options(args):
     with open(CONFIG_FILE, 'w') as f:
-        args_dict = vars(args)
+        args_dict = dict(vars(args))
         if 'download_path' in args_dict and isinstance(args_dict['download_path'], Path):
             args_dict['download_path'] = str(args_dict['download_path'])
         json.dump(args_dict, f, indent=4)
@@ -50,7 +50,7 @@ def parse_arguments():
     parser.add_argument("query", type=str, nargs='?', default=None, help="Search term for comics")
 
     parser.add_argument("-date", "--d", dest='date', type=str, default=None, help="Get newer ones (YYYY)")
-    parser.add_argument("-output", "--o", dest="download_path", type=str, default="Downloads/Comics", help='Download directory')
+    parser.add_argument("-output", "--o", dest="download_path", type=Path, default="Downloads/Comics", help='Download directory')
     parser.add_argument("-min", dest="min", type=int, default=None, help="Minimum issue number")
     parser.add_argument("-max", dest="max", type=int, default=None, help="Maximum issue number")
     parser.add_argument("-results", "--r", dest="results", type=int, default=15, help="Number of results to show")
@@ -58,7 +58,7 @@ def parse_arguments():
     parser.add_argument("-aria2c", "--a", dest="use_aria2c", action="store_true", default=False, help="Use aria2c for downloads")
 
     args = parser.parse_args()
-    args.download_path = Path(args.download_path).expanduser()
+    args.download_path = args.download_path.expanduser()
     
     if args.date:
         try:

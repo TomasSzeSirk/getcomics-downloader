@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
+from pathlib import Path
 import sys
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 
-from getinfo import GetComics
+from getinfo2 import GetComics
 from download import download_comics
 from menu import parse_arguments, interactive_main_menu, show_interactive_menu
 
@@ -39,7 +40,11 @@ def main():
                 if args is None:
                     console.print("[yellow]Exiting.[/yellow]")
                     return
-            
+
+            if not isinstance(args.download_path, Path):
+                console.print("[bold red]Error: download_path is not a Path object.[/bold red]")
+                return
+
             if not args.download_path.exists():
                 args.download_path.mkdir(parents=True, exist_ok=True)
 
