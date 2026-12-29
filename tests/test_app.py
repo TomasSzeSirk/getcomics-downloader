@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -80,6 +81,24 @@ class Download(unittest.TestCase):
              mock.patch.object(download, "download_file", side_effect=Exception("403")):
             with self.assertRaises(Exception):
                 download.download_comics({"https://ex.com/a.cbz https://ex.com/b.cbz": "Saga"}, Path(d), prompt=False)
+
+    def test_year_volume_removed_from_comicinfo(self):
+        # regression: <Volume>2024</Volume> (series start year) made Kavita file issues under "Volume 2024"
+        with tempfile.TemporaryDirectory() as d:
+            # (volume, year, kept): start year removed; real volume, pre-1930 or after <Year> kept
+            for volume, year, kept in (("2024", "2026", False), ("3", "2026", True),
+                                       ("1850", "2026", True), ("2024", "2020", True)):
+                p = Path(d, f"{volume}-{year}.cbz")
+                with zipfile.ZipFile(p, "w") as z:
+                    z.writestr("ComicInfo.xml", f"<ComicInfo><Series>Absolute Batman</Series><Volume>{volume}</Volume>"
+                                                f"<Number>17</Number><Year>{year}</Year></ComicInfo>")
+                    z.writestr("p1.jpg", b"img")
+                download.fix_zip_for_kavita(p)
+                with zipfile.ZipFile(p) as z:
+                    xml = z.read("ComicInfo.xml").decode()
+                    self.assertEqual("<Volume>" in xml, kept, (volume, year))
+                    self.assertIn("<Number>17</Number>", xml)
+                    self.assertEqual(z.read("p1.jpg"), b"img")
 
     def test_http_error_raises_and_saves_nothing(self):
         # regression: an error page was saved as the comic and reported "listo"
