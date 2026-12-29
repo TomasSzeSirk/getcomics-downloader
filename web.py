@@ -20,6 +20,8 @@ PORT = int(os.environ.get("PORT", "5001"))
 
 jobs = []  # [{"title": str, "status": str}], newest last
 work = queue.Queue()
+# ponytail: (query, page) -> (page_links, comic_links), unbounded and never expires; add LRU/TTL if memory or stale results matter
+cache = {}
 
 
 def series_name(title: str) -> str:
@@ -83,24 +85,27 @@ a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#8
 def render_results(params):
     q = params.get("q", "")
     page = num(params.get("page")) or 1
-    comics = GetComics(q, num(params.get("results")) or 15, False)
-    comics.page = page
-    comics.find_pages(date=num(params.get("date")))
-    comics.get_download_links()
+    prev_url = "/?" + urlencode({**params, "page": page - 1})
+    prev_link = f'<a href="{escape(prev_url)}">← Página anterior</a> ' if page > 1 else ""
 
-    if not comics.comic_links:
-        return f"<p>No hay resultados para '{escape(q)}' (página {page}).</p>"
+    if (q, page) not in cache:
+        comics = GetComics(q, num(params.get("results")) or 15, False)
+        comics.page = page
+        comics.find_pages(date=num(params.get("date")))
+        comics.get_download_links()
+        if not comics.comic_links:
+            return f"<p>No hay resultados para '{escape(q)}' (página {page}).</p>{prev_link}"
+        cache[(q, page)] = (comics.page_links, comics.comic_links)
+    page_links, comic_links = cache[(q, page)]
 
     # comic_links is keyed by download URL; page_links maps identifier -> title
-    ids = {title: ident for ident, title in comics.page_links.items()}
+    ids = {title: ident for ident, title in page_links.items()}
     rows = []
-    for i, (url, title) in enumerate(comics.comic_links.items(), 1):
+    for i, (url, title) in enumerate(comic_links.items(), 1):
         item = f"{ids.get(title, '')}"
         rows.append(f'<tr><td><input type="checkbox" name="item" value="{escape(url)}\t{escape(title)}"></td>'
                     f'<td>{i}</td><td>{escape(title)}<br><a class="dim" href="{escape(item)}" target="_blank">ver en GetComics.org</a></td>')
     next_url = "/?" + urlencode({**params, "page": page + 1})
-    prev_url = "/?" + urlencode({**params, "page": page - 1})
-    prev_link = f'<a href="{escape(prev_url)}">← Página anterior</a> ' if page > 1 else ""
     return (f'<h3>Resultados para: {escape(q) or "recientes"} (página {page})</h3>'
             f'<form method="post" action="/download"><table>{"".join(rows)}</table>'
             f'<button>Descargar selección</button> {prev_link}<a href="{escape(next_url)}">Página siguiente →</a></form>')

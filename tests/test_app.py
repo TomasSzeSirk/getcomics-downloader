@@ -1,4 +1,3 @@
-import io
 import tempfile
 import threading
 import time
@@ -199,7 +198,7 @@ class WebHelpers(unittest.TestCase):
                          [12, 3, None, None, None, None])
 
     def test_render_results_escapes_html(self):
-        with mock.patch.object(web, "GetComics") as GC:
+        with mock.patch.object(web, "cache", {}), mock.patch.object(web, "GetComics") as GC:
             gc = GC.return_value
             gc.comic_links = {"https://ex.com/a.cbz": "<script>x</script>"}
             gc.page_links = {"https://getcomics.org/p": "<script>x</script>"}
@@ -209,9 +208,28 @@ class WebHelpers(unittest.TestCase):
         self.assertIn("&lt;script&gt;", html)
 
     def test_render_results_empty(self):
-        with mock.patch.object(web, "GetComics") as GC:
+        with mock.patch.object(web, "cache", {}), mock.patch.object(web, "GetComics") as GC:
             GC.return_value.comic_links = {}
             self.assertIn("No hay resultados", web.render_results({"q": "zzz"}))
+
+    def test_results_are_cached_per_query_and_page(self):
+        with mock.patch.object(web, "cache", {}), mock.patch.object(web, "GetComics") as GC:
+            GC.return_value.comic_links = {"https://ex.com/a.cbz": "Saga #1"}
+            GC.return_value.page_links = {}
+            first = web.render_results({"q": "saga", "page": "2"})
+            self.assertEqual(web.render_results({"q": "saga", "page": "2"}), first)
+            self.assertEqual(GC.call_count, 1)
+            web.render_results({"q": "saga", "page": "3"})
+            self.assertEqual(GC.call_count, 2)
+
+    def test_empty_page_links_back_and_is_not_cached(self):
+        with mock.patch.object(web, "cache", {}) as cache, mock.patch.object(web, "GetComics") as GC:
+            GC.return_value.comic_links = {}
+            html = web.render_results({"q": "saga", "page": "4", "search": "1"})
+            self.assertIn('href="/?q=saga&amp;page=3&amp;search=1"', html)
+            self.assertIn("Página anterior", html)
+            self.assertEqual(cache, {})
+            self.assertNotIn("Página anterior", web.render_results({"q": "saga"}))
 
 
 class Worker(unittest.TestCase):
