@@ -29,10 +29,12 @@ def series_name(title: str) -> str:
     # Kavita ignores files in the library root: one folder per series.
     # "Exciting Comics Vol 52 - Vol 58 (1946)" -> "Exciting Comics"
     # "The Amazing Spider-Man #1 (1963)" -> "The Amazing Spider-Man"
+    # "John Constantine, Hellblazer Vol. 14 – Good Intentions (2016)" -> "John Constantine - Hellblazer"
     name = re.sub(r"\(.*?\)|\[.*?\]", "", title)       # drop (1946), [scan info]
+    name = re.split(r"\s(?:Vol\.?|Volume)\s*\d", name, flags=re.I)[0]  # drop "Vol. 14 – subtitle" and ranges
+    name = re.sub(r"\s+[–—-]\s+|\s*,\s+", " - ", name.strip())  # "A, B" / "A – B" -> "A - B": one folder per series
     name = re.sub(r"\s(18|19|20)\d\d\s*$", "", name.strip())  # drop bare trailing year
-    name = re.sub(r"\s*-\s*(Vol|Volume|#|No\.?)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop range end " - Vol 58"
-    name = re.sub(r"\s*(Vol|Volume)\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing volume
+    name = re.sub(r"\s*-\s*(#|No\.?)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop range end " - #5"
     name = re.sub(r"\s*(#|No\.?|v)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing issue
     name = safe_filename(name).strip(" .-_")
     return name or "Otros"

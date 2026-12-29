@@ -123,6 +123,11 @@ class Web(unittest.TestCase):
         # regression: ranges like " - Vol 58" kept part of the volume in the folder name
         self.assertEqual(web.series_name("Exciting Comics Vol 52 - Vol 58 (1946)"), "Exciting Comics")
         self.assertEqual(web.series_name("The Amazing Spider-Man #1 (1963)"), "The Amazing Spider-Man")
+        # regression: TPBs with subtitle and "," vs "–" spellings split one series into many folders
+        for title in ("John Constantine, Hellblazer Vol. 14 – Good Intentions (2016)",
+                      "John Constantine – Hellblazer Vol. 15 – Highwater (2017)"):
+            self.assertEqual(web.series_name(title), "John Constantine - Hellblazer")
+        self.assertEqual(web.series_name("Absolute Batman Vol. 3 – Devil’s Workshop (TPB) (2026)"), "Absolute Batman")
 
     def test_results_escape_html(self):
         self.assertNotIn("<script>", self.render("<script>x</script>"))
