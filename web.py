@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from download import download_comics, safe_filename
-from getinfo2 import GetComics
+from getinfo import GetComics
 
 DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "Downloads/Comics"))
 PORT = int(os.environ.get("PORT", "5001"))
