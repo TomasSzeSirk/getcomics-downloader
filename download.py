@@ -112,7 +112,7 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
     if "mediafire.com" in url:
         console.print(f"[bold green]Downloading from MediaFire: {destination.name}[/bold green]")
         mediafire_dl.download(url, str(temp_file), quiet=not verbose)
-        fix_zip_permissions(temp_file)
+        fix_zip_for_kavita(temp_file)
         shutil.move(temp_file, destination)
         return
 
@@ -154,16 +154,31 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
                 file.write(chunk)
                 progress.update(task_id, advance=len(chunk))
                 
-    fix_zip_permissions(temp_file)
+    fix_zip_for_kavita(temp_file)
     shutil.move(temp_file, destination)
 
-def fix_zip_permissions(path: Path):
-    # Some zips (Internet Archive's /compress) carry garbage Unix modes; readers
-    # like Kavita apply them on extract and end up unable to read the pages.
+YEAR_VOLUME = re.compile(rb"\s*<Volume>\s*(19[3-9]\d|20\d\d)\s*</Volume>")
+YEAR = re.compile(rb"<Year>\s*(\d{4})\s*</Year>")
+
+
+def strip_year_volume(xml: bytes) -> bytes:
+    # ComicVine-style <Volume> = series start year (1930-2099, not after <Year>), not a real volume number
+    volume, year = YEAR_VOLUME.search(xml), YEAR.search(xml)
+    if volume and (not year or int(volume[1]) <= int(year[1])):
+        return xml[:volume.start()] + xml[volume.end():]
+    return xml
+
+
+def fix_zip_for_kavita(path: Path):
+    # Fixes two things Kavita trips on, rewriting the zip at most once:
+    # - garbage Unix modes (Internet Archive's /compress): pages unreadable after extract
+    # - ComicInfo.xml <Volume>2024</Volume>: Kavita files the issue under "Volume 2024"
     if not zipfile.is_zipfile(path):
         return
     with zipfile.ZipFile(path) as z:
-        if all((i.external_attr >> 16) & 0o400 or not i.external_attr >> 16 for i in z.infolist()):
+        good_modes = all((i.external_attr >> 16) & 0o400 or not i.external_attr >> 16 for i in z.infolist())
+        info = next((i for i in z.infolist() if i.filename.lower().endswith("comicinfo.xml")), None)
+        if good_modes and not (info and strip_year_volume(z.read(info)) != z.read(info)):
             return
     fixed = path.with_name(path.name + ".fixed")
     with zipfile.ZipFile(path) as zin, zipfile.ZipFile(fixed, "w", zipfile.ZIP_STORED) as zout:
@@ -171,7 +186,10 @@ def fix_zip_permissions(path: Path):
             new = zipfile.ZipInfo(info.filename, info.date_time)
             new.create_system = 3
             new.external_attr = (0o40755 << 16) if info.is_dir() else (0o644 << 16)
-            zout.writestr(new, zin.read(info))
+            data = zin.read(info)
+            if info.filename.lower().endswith("comicinfo.xml"):
+                data = strip_year_volume(data)
+            zout.writestr(new, data)
     fixed.replace(path)
 
 def safe_filename(filename: str) -> str:
