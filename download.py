@@ -30,41 +30,58 @@ def is_aria2c_available() -> bool:
 
 
 def download_comics(comic_links, download_path, verbose=False, prompt=True, use_aria2c=False):
-    for i, (url, title) in enumerate(comic_links.items()):
-        file_name = ""
-        if verbose:
-            console.print(f"Downloading {title} from {url}")
-
-        if url.startswith("_MEDIAFIRE_"):
-            url = fetch(url[url.index('http'):], "head", allow_redirects=True).url
-            path = unquote(urlparse(url).path)
-            ext = next((e for s in reversed(path.split("/")) if (e := os.path.splitext(s)[1])), None)
-            if not ext:
-                ext = ".zip"
-            file_name = safe_filename(f"{title}{ext}")
-
-        if "." not in url.rpartition("/")[-1]:
-            url = fetch(url, "head", allow_redirects=True).url
-
-        if not file_name:
-            file_name = safe_filename(unquote(url.rpartition("/")[-1]))
-        
-        if not use_aria2c: # apply create_file_name if not using aria
-            file_name = create_file_name(str(download_path / file_name))
-        else:
-            file_name = str(download_path / file_name) #full path string for aria
-        
+    for mirrors, title in comic_links.items():
         if prompt and "n" in Prompt.ask(f"Download '{title}'?", choices=["y", "n"], default="y").lower():
             continue
+        # mirrors: "main mediafire pixeldrain" (those available); fall back to the next one on failure
+        for n, url in enumerate(mirrors.split(), 1):
+            try:
+                download_mirror(url, title, download_path, verbose, use_aria2c)
+                break
+            except Exception as e:
+                console.print(f"[yellow]Mirror {n} failed for '{title}': {e}[/yellow]")
+                if n == len(mirrors.split()):
+                    raise
 
-        download_file(
-            url, 
-            filename=Path(file_name),
-            verbose=True, 
-            transient=True,
-            use_aria2c=use_aria2c
-        )
-        console.print(f"'{title}' downloaded.")
+
+def download_mirror(url, title, download_path, verbose=False, use_aria2c=False):
+    file_name = ""
+    if verbose:
+        console.print(f"Downloading {title} from {url}")
+
+    if url.startswith("_MEDIAFIRE_"):
+        url = fetch(url[url.index('http'):], "head", allow_redirects=True).url
+        path = unquote(urlparse(url).path)
+        ext = next((e for s in reversed(path.split("/")) if (e := os.path.splitext(s)[1])), None)
+        if not ext:
+            ext = ".zip"
+        file_name = safe_filename(f"{title}{ext}")
+
+    if "." not in url.rpartition("/")[-1]:
+        url = fetch(url, "head", allow_redirects=True).url
+
+    if m := re.search(r"pixeldrain\.com/(?:u|api/file)/(\w+)", url):
+        info = fetch(f"https://pixeldrain.com/api/file/{m[1]}/info")
+        info.raise_for_status()
+        file_name = safe_filename(info.json()["name"])
+        url = f"https://pixeldrain.com/api/file/{m[1]}?download"
+
+    if not file_name:
+        file_name = safe_filename(unquote(url.rpartition("/")[-1]))
+    
+    if not use_aria2c: # apply create_file_name if not using aria
+        file_name = create_file_name(str(download_path / file_name))
+    else:
+        file_name = str(download_path / file_name) #full path string for aria
+    
+    download_file(
+        url, 
+        filename=Path(file_name),
+        verbose=True, 
+        transient=True,
+        use_aria2c=use_aria2c
+    )
+    console.print(f"'{title}' downloaded.")
 
 def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=False, use_aria2c=False):
     destination = filename

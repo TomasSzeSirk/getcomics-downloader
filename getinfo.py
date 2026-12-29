@@ -82,14 +82,8 @@ class GetComics:
             return "main"
         if "MEDIAFIRE" in label or "mediafire.com" in href_l:
             return "mediafire"
-
-    def row_has_main(self, tag):
-        """Devuelve True si el <tr> que contiene el link tiene un link 'main'."""
-        for parent in tag.parents:
-            kinds = {self.link_kind(a) for a in parent.find_all("a", href=True) if a["href"] != tag["href"]}
-            if kinds & {"main", "mediafire"}:
-                return "mediafire" not in kinds
-        return False
+        if "PIXELDRAIN" in label or "pixeldrain.com" in href_l:
+            return "pixeldrain"
 
 
     def item_title(self, tag):
@@ -117,15 +111,17 @@ class GetComics:
             soup = BeautifulSoup(response.text, "html.parser")
             before = len(self.comic_links)
 
+            # ponytail: links with the same item title are mirrors of one item; first link of each kind wins
+            items = {}
             for tag in soup.find_all("a", href=True):
-                kind = self.link_kind(tag)
-                if kind is None:
-                    continue
-                name = self.item_title(tag) or title          # sin <li>, usa el título de la página
-                if kind == "main":
-                    self.comic_links.setdefault(tag["href"], name)
-                elif not self.row_has_main(tag):              # MediaFire solo si su fila no tiene Main
-                    self.comic_links.setdefault(f"_MEDIAFIRE_{tag['href']}", name)
+                if kind := self.link_kind(tag):
+                    name = self.item_title(tag) or title          # sin <li>, usa el título de la página
+                    items.setdefault(name, {}).setdefault(kind, tag["href"])
+            for name, urls in items.items():
+                # key = mirrors separated by spaces, tried in this order by download_comics
+                key = " ".join(("_MEDIAFIRE_" if kind == "mediafire" else "") + urls[kind]
+                               for kind in ("main", "mediafire", "pixeldrain") if kind in urls)
+                self.comic_links.setdefault(key, name)
 
             if self.verbose and len(self.comic_links) == before:
                 console.print(f"No link found: {url}")
