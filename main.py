@@ -6,7 +6,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 
-from getinfo2 import GetComics
+from getinfo import GetComics
 from download import download_comics
 from menu import parse_arguments, interactive_main_menu, show_interactive_menu
 
