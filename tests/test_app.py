@@ -284,6 +284,38 @@ class HttpServer(unittest.TestCase):
             self.assertEqual(jobs, [{"title": "Saga #1", "status": "en cola"}])
             work.put.assert_called_once_with((jobs[0], "https://ex.com/a.cbz"))
 
+    def get(self, path, headers=None, data=None):
+        req = urllib.request.Request(self.base + path, data=data, headers=headers or {})
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.headers, r.read().decode()
+
+    def test_home_loads_vendored_htmx(self):
+        _, _, html = self.get("/")
+        self.assertIn('<script src="/htmx.min.js">', html)
+        status, headers, js = self.get("/htmx.min.js")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript"))
+        self.assertIn("htmx", js[:100])
+
+    def test_htmx_search_returns_only_results_fragment(self):
+        with mock.patch.object(web, "render_results", return_value="<table>R</table>") as rr:
+            _, _, body = self.get("/?q=saga&search=1", {"HX-Request": "true", "HX-Target": "results"})
+        self.assertEqual(body, "<table>R</table>")
+        rr.assert_called_once_with({"q": "saga", "search": "1"})
+
+    def test_jobs_fragment(self):
+        with mock.patch.object(web, "jobs", [{"title": "Saga <1>", "status": "en cola"}]):
+            _, _, body = self.get("/jobs")
+        self.assertNotIn("<html", body)
+        self.assertIn("Saga &lt;1&gt; — en cola", body)
+
+    def test_htmx_post_download_returns_jobs_fragment(self):
+        body = ("item=" + urllib.request.quote("https://ex.com/a.cbz\tSaga #1")).encode()
+        with mock.patch.object(web, "work") as work, mock.patch.object(web, "jobs", []):
+            status, _, html = self.get("/download", {"HX-Request": "true"}, body)
+        self.assertEqual(status, 200)
+        self.assertIn("Saga #1 — en cola", html)
+        work.put.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
