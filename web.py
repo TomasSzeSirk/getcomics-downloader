@@ -28,6 +28,7 @@ def series_name(title: str) -> str:
     # "The Amazing Spider-Man #1 (1963)" -> "The Amazing Spider-Man"
     name = re.sub(r"\(.*?\)|\[.*?\]", "", title)       # drop (1946), [scan info]
     name = re.sub(r"\s(18|19|20)\d\d\s*$", "", name.strip())  # drop bare trailing year
+    name = re.sub(r"\s*-\s*(Vol|Volume|#|No\.?)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop range end " - Vol 58"
     name = re.sub(r"\s*(Vol|Volume)\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing volume
     name = re.sub(r"\s*(#|No\.?|v)?\s*\d+\s*$", "", name.strip(), flags=re.I)  # drop trailing issue
     name = safe_filename(name).strip(" .-_")

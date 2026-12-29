@@ -3,6 +3,7 @@ from urllib.parse import quote
 from bs4 import BeautifulSoup
 from rich.console import Console
 import re
+import time
 
 BASE_URL = "https://getcomics.org"
 MAIN_PATTERNS = ("getcomics.org/download", "getcomics.org/dlds/", "getcomics.org/dls/")
@@ -13,6 +14,16 @@ HEADERS = {
 }
 #TODO: add filters for min/max issue numbers, and date filter for older weekly packs
 console = Console()
+
+
+def fetch(url):
+    # getcomics (Cloudflare) answers 429 to bursts; back off and retry instead of dropping results
+    for wait in (1, 2, 4, 8):
+        response = requests.get(url, headers=HEADERS, timeout=15)
+        if response.status_code != 429:
+            return response
+        time.sleep(wait)
+    return response
 
 class GetComics:
     def __init__(self, query: str, results: str, verbose: bool):
@@ -29,7 +40,7 @@ class GetComics:
         try:
             if self.verbose:
                 console.print(f"Opening page {url}")
-            response = requests.get(url, headers=HEADERS, timeout=15)
+            response = fetch(url)
         except Exception as e:
             console.print(f"Error contacting URL: {url}")
             console.print(e)
@@ -97,7 +108,7 @@ class GetComics:
             try:
                 if self.verbose:
                     console.print(f"Opening page {url}")
-                response = requests.get(url, headers=HEADERS, timeout=15)
+                response = fetch(url)
                 response.raise_for_status()
             except Exception as e:
                 console.print(f"Error contacting URL: {url}\n{e}")
