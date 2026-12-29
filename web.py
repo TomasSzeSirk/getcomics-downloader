@@ -17,6 +17,7 @@ from getinfo import GetComics
 
 DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "Downloads/Comics"))
 PORT = int(os.environ.get("PORT", "5001"))
+HTMX = Path(__file__).with_name("htmx.min.js")  # vendored htmx 2.0.4, no CDN needed
 
 jobs = []  # [{"title": str, "status": str}], newest last
 work = queue.Queue()
@@ -64,20 +65,21 @@ input,button{{font-size:16px;padding:8px;margin:2px 0;background:#222;color:#eee
 input[type=text]{{width:100%;box-sizing:border-box}} .row{{display:flex;gap:6px}} .row input{{width:100%}}
 table{{width:100%;border-collapse:collapse}} td{{padding:8px 4px;border-bottom:1px solid #333}}
 a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#888;font-size:14px}}
-</style></head><body>
+.htmx-request#results{{opacity:.5}}
+</style><script src="/htmx.min.js"></script></head><body>
 <button type="button" onclick="history.back()">← Volver</button>
 <h2>GetComics.org Scrapper</h2>
-<form method="get" action="/">
+<form method="get" action="/" hx-get="/" hx-target="#results" hx-push-url="true" hx-indicator="#spin">
 <input type="text" name="q" placeholder="Título" value="{q}">
 <div class="row">
 <input name="date" inputmode="numeric" placeholder="Desde año" value="{date}">
 <input name="results" inputmode="numeric" placeholder="Resultados" value="{results}">
 </div>
 <input type="hidden" name="search" value="1">
-<button>Buscar</button>
+<button>Buscar</button> <span id="spin" class="htmx-indicator dim">Buscando…</span>
 </form>
-{body}
-{jobs}
+<div id="results" hx-boost="true" hx-target="#results" hx-indicator="#spin">{body}</div>
+<div id="jobs" hx-get="/jobs" hx-trigger="every 3s">{jobs}</div>
 <p>Destino: {dest}/&lt;Serie&gt;/</p>
 </body></html>"""
 
@@ -107,7 +109,7 @@ def render_results(params):
                     f'<td>{i}</td><td>{escape(title)}<br><a class="dim" href="{escape(item)}" target="_blank">ver en GetComics.org</a></td>')
     next_url = "/?" + urlencode({**params, "page": page + 1})
     return (f'<h3>Resultados para: {escape(q) or "recientes"} (página {page})</h3>'
-            f'<form method="post" action="/download"><table>{"".join(rows)}</table>'
+            f'<form method="post" action="/download" hx-post="/download" hx-target="#jobs" hx-on::after-request="this.reset()"><table>{"".join(rows)}</table>'
             f'<button>Descargar selección</button> {prev_link}<a href="{escape(next_url)}">Página siguiente →</a></form>')
 
 
@@ -115,7 +117,7 @@ def render_jobs():
     if not jobs:
         return ""
     items = "".join(f"<li>{escape(j['title'])} — {escape(j['status'])}</li>" for j in reversed(jobs[-20:]))
-    return f'<h3>Descargas <a class="dim" href="/">(actualizar)</a></h3><ul>{items}</ul>'
+    return f'<h3>Descargas</h3><ul>{items}</ul>'
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -129,6 +131,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/jobs":
+            return self.send_html(render_jobs())
+        if url.path == "/htmx.min.js":
+            data = HTMX.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript")
+            self.send_header("Cache-Control", "max-age=86400")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
         if url.path != "/":
             return self.send_html("No encontrado", 404)
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -136,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
             body = render_results(params) if "search" in params else ""
         except Exception as e:
             body = f"<p>Error buscando: {escape(str(e))}</p>"
+        if self.headers.get("HX-Target") == "results":  # htmx search/pagination: only the results fragment
+            return self.send_html(body)
         self.send_html(PAGE.format(
             q=escape(params.get("q", "")), date=escape(params.get("date", "")),
             results=escape(params.get("results", "")), body=body, jobs=render_jobs(),
@@ -151,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             job = {"title": title or url, "status": "en cola"}
             jobs.append(job)
             work.put((job, url))
+        if self.headers.get("HX-Request"):
+            return self.send_html(render_jobs())
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()
