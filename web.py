@@ -19,10 +19,33 @@ DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "Downloads/Comics"))
 PORT = int(os.environ.get("PORT", "5001"))
 HTMX = Path(__file__).with_name("htmx.min.js")  # vendored htmx 2.0.4, no CDN needed
 
-jobs = []  # [{"title": str, "status": str}], newest last
+jobs = []  # [{"title": str, "status": TEXT key, "detail": str}], newest last
 work = queue.Queue()
 # ponytail: (query, page) -> (page_links, comic_links), unbounded and never expires; add LRU/TTL if memory or stale results matter
 cache = {}
+
+
+TEXT = {
+    "es": {"back": "← Volver", "title": "Título", "year": "Desde año", "results": "Resultados", "search": "Buscar",
+           "searching": "Buscando…", "dest": "Destino", "series": "Serie", "none": "No hay resultados para '{q}' (página {page}).",
+           "prev": "← Página anterior", "next": "Página siguiente →", "results_for": "Resultados para: {q} (página {page})",
+           "recent": "recientes", "view": "ver en GetComics.org", "download": "Descargar selección", "downloads": "Descargas",
+           "search_error": "Error buscando: {e}", "not_found": "No encontrado", "other_lang": "English",
+           "queued": "en cola", "downloading": "descargando", "done": "listo → {detail}/", "error": "error: {detail}"},
+    "en": {"back": "← Back", "title": "Title", "year": "From year", "results": "Results", "search": "Search",
+           "searching": "Searching…", "dest": "Destination", "series": "Series", "none": "No results for '{q}' (page {page}).",
+           "prev": "← Previous page", "next": "Next page →", "results_for": "Results for: {q} (page {page})",
+           "recent": "recent", "view": "view on GetComics.org", "download": "Download selected", "downloads": "Downloads",
+           "search_error": "Search error: {e}", "not_found": "Not found", "other_lang": "Español",
+           "queued": "queued", "downloading": "downloading", "done": "done → {detail}/", "error": "error: {detail}"},
+}
+
+
+def pick_lang(cookie: str, accept_language: str) -> str:
+    # explicit choice (toggle cookie) wins; it lives in the browser, so it survives image updates
+    if m := re.search(r"(?:^|;\s*)lang=(es|en)\b", cookie or ""):
+        return m[1]
+    return "en" if (accept_language or "").lower().startswith("en") else "es"
 
 
 def series_name(title: str) -> str:
@@ -44,21 +67,21 @@ def worker():
     # ponytail: one download at a time, in-memory history (lost on restart)
     while True:
         job, url = work.get()
-        job["status"] = "descargando"
+        job["status"] = "downloading"
         try:
             folder = DOWNLOAD_DIR / series_name(job["title"])
             folder.mkdir(parents=True, exist_ok=True)
             download_comics({url: job["title"]}, folder, prompt=False)
-            job["status"] = f"listo → {folder.name}/"
+            job["status"], job["detail"] = "done", folder.name
         except Exception as e:
-            job["status"] = f"error: {e}"
+            job["status"], job["detail"] = "error", str(e)
 
 
 def num(value):
     return int(value) if value and value.strip().isdigit() else None
 
 
-PAGE = """<!doctype html><html lang="es"><head><meta charset="utf-8">
+PAGE = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GetComics.org Scrapper</title>
 <style>
@@ -69,28 +92,29 @@ table{{width:100%;border-collapse:collapse}} td{{padding:8px 4px;border-bottom:1
 a{{color:#9cf}} button{{background:#5a3;border:0;cursor:pointer}} .dim{{color:#888;font-size:14px}}
 .htmx-request#results{{opacity:.5}}
 </style><script src="/htmx.min.js"></script></head><body>
-<button type="button" onclick="history.back()">← Volver</button>
+<button type="button" onclick="history.back()">{t[back]}</button> <a class="dim" href="/lang/{other}">{t[other_lang]}</a>
 <h2>GetComics.org Scrapper</h2>
 <form method="get" action="/" hx-get="/" hx-target="#results" hx-push-url="true" hx-indicator="#spin">
-<input type="text" name="q" placeholder="Título" value="{q}">
+<input type="text" name="q" placeholder="{t[title]}" value="{q}">
 <div class="row">
-<input name="date" inputmode="numeric" placeholder="Desde año" value="{date}">
-<input name="results" inputmode="numeric" placeholder="Resultados" value="{results}">
+<input name="date" inputmode="numeric" placeholder="{t[year]}" value="{date}">
+<input name="results" inputmode="numeric" placeholder="{t[results]}" value="{results}">
 </div>
 <input type="hidden" name="search" value="1">
-<button>Buscar</button> <span id="spin" class="htmx-indicator dim">Buscando…</span>
+<button>{t[search]}</button> <span id="spin" class="htmx-indicator dim">{t[searching]}</span>
 </form>
 <div id="results" hx-boost="true" hx-target="#results" hx-indicator="#spin">{body}</div>
 <div id="jobs" hx-get="/jobs" hx-trigger="every 3s">{jobs}</div>
-<p>Destino: {dest}/&lt;Serie&gt;/</p>
+<p>{t[dest]}: {dest}/&lt;{t[series]}&gt;/</p>
 </body></html>"""
 
 
-def render_results(params):
+def render_results(params, lang="es"):
+    t = TEXT[lang]
     q = params.get("q", "")
     page = num(params.get("page")) or 1
     prev_url = "/?" + urlencode({**params, "page": page - 1})
-    prev_link = f'<a href="{escape(prev_url)}">← Página anterior</a> ' if page > 1 else ""
+    prev_link = f'<a href="{escape(prev_url)}">{t["prev"]}</a> ' if page > 1 else ""
 
     if (q, page) not in cache:
         comics = GetComics(q, num(params.get("results")) or 15, False)
@@ -98,7 +122,7 @@ def render_results(params):
         comics.find_pages(date=num(params.get("date")))
         comics.get_download_links()
         if not comics.comic_links:
-            return f"<p>No hay resultados para '{escape(q)}' (página {page}).</p>{prev_link}"
+            return f"<p>{t['none'].format(q=escape(q), page=page)}</p>{prev_link}"
         cache[(q, page)] = (comics.page_links, comics.comic_links)
     page_links, comic_links = cache[(q, page)]
 
@@ -108,20 +132,22 @@ def render_results(params):
     for i, (url, title) in enumerate(comic_links.items(), 1):
         item = f"{ids.get(title, '')}"
         rows.append(f'<tr><td><input type="checkbox" name="item" value="{escape(url)}\t{escape(title)}"></td>'
-                    f'<td>{i}</td><td>{escape(title)}<br><a class="dim" href="{escape(item)}" target="_blank">ver en GetComics.org</a></td>')
+                    f'<td>{i}</td><td>{escape(title)}<br><a class="dim" href="{escape(item)}" target="_blank">{t["view"]}</a></td>')
     next_url = "/?" + urlencode({**params, "page": page + 1})
-    return (f'<h3>Resultados para: {escape(q) or "recientes"} (página {page})</h3>'
+    return (f'<h3>{t["results_for"].format(q=escape(q) or t["recent"], page=page)}</h3>'
             f'<form method="post" action="/download" hx-post="/download" hx-target="#jobs" hx-on::after-request="this.reset()"><table>{"".join(rows)}</table>'
-            f'<button>Descargar selección</button></form>'
+            f'<button>{t["download"]}</button></form>'
             # pagination outside the form: inside it, htmx would inherit the form's hx-target="#jobs"
-            f'<p>{prev_link}<a href="{escape(next_url)}">Página siguiente →</a></p>')
+            f'<p>{prev_link}<a href="{escape(next_url)}">{t["next"]}</a></p>')
 
 
-def render_jobs():
+def render_jobs(lang="es"):
     if not jobs:
         return ""
-    items = "".join(f"<li>{escape(j['title'])} — {escape(j['status'])}</li>" for j in reversed(jobs[-20:]))
-    return f'<h3>Descargas</h3><ul>{items}</ul>'
+    t = TEXT[lang]
+    items = "".join(f"<li>{escape(j['title'])} — {escape(t[j['status']].format(detail=j.get('detail', '')))}</li>"
+                    for j in reversed(jobs[-20:]))
+    return f'<h3>{t["downloads"]}</h3><ul>{items}</ul>'
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -133,10 +159,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def lang(self):
+        return pick_lang(self.headers.get("Cookie"), self.headers.get("Accept-Language"))
+
     def do_GET(self):
         url = urlparse(self.path)
+        lang = self.lang()
+        if url.path in ("/lang/es", "/lang/en"):
+            back = urlparse(self.headers.get("Referer", "/"))  # path+query only: no open redirect
+            self.send_response(303)
+            self.send_header("Set-Cookie", f"lang={url.path[-2:]}; Path=/; Max-Age=315360000; SameSite=Lax")
+            self.send_header("Location", (back.path or "/") + (f"?{back.query}" if back.query else ""))
+            return self.end_headers()
         if url.path == "/jobs":
-            return self.send_html(render_jobs())
+            return self.send_html(render_jobs(lang))
         if url.path == "/htmx.min.js":
             data = HTMX.read_bytes()
             self.send_response(200)
@@ -146,31 +182,32 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(data)
         if url.path != "/":
-            return self.send_html("No encontrado", 404)
+            return self.send_html(TEXT[lang]["not_found"], 404)
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
-            body = render_results(params) if "search" in params else ""
+            body = render_results(params, lang) if "search" in params else ""
         except Exception as e:
-            body = f"<p>Error buscando: {escape(str(e))}</p>"
+            body = f"<p>{TEXT[lang]['search_error'].format(e=escape(str(e)))}</p>"
         if self.headers.get("HX-Target") == "results":  # htmx search/pagination: only the results fragment
             return self.send_html(body)
         self.send_html(PAGE.format(
+            lang=lang, t=TEXT[lang], other="en" if lang == "es" else "es",
             q=escape(params.get("q", "")), date=escape(params.get("date", "")),
-            results=escape(params.get("results", "")), body=body, jobs=render_jobs(),
+            results=escape(params.get("results", "")), body=body, jobs=render_jobs(lang),
             dest=escape(str(DOWNLOAD_DIR))))
 
     def do_POST(self):
         if self.path != "/download":
-            return self.send_html("No encontrado", 404)
+            return self.send_html(TEXT[self.lang()]["not_found"], 404)
         length = int(self.headers.get("Content-Length", 0))
         form = parse_qs(self.rfile.read(length).decode())
         for value in form.get("item", []):
             url, _, title = value.partition("\t")
-            job = {"title": title or url, "status": "en cola"}
+            job = {"title": title or url, "status": "queued"}
             jobs.append(job)
             work.put((job, url))
         if self.headers.get("HX-Request"):
-            return self.send_html(render_jobs())
+            return self.send_html(render_jobs(self.lang()))
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()

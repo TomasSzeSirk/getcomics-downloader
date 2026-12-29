@@ -1,13 +1,21 @@
 # GetComics Downloader
-A TUI-Based CLI tool to search for and download comics from [getcomics.info](https://getcomics.info).
+Search and download comics from [getcomics.org](https://getcomics.org), through a small web UI (Docker) or a terminal CLI. Downloads are organized for [Kavita](https://www.kavitareader.com/).
 
 ## Features
-- **Interactive UI**: A user-friendly terminal interface for searching and downloading.
-- **Search by Query**: Find comics by keywords.
-- **Filter Results**: Filter comics by date or issue number range.
-- **Next Page Navigation**: Browse through multiple pages of search results.
-- **Direct and Mediafire Support**: Handles both direct downloads and Mediafire (external) links.
-- **Aria2c Integration**: Support for `aria2c` for more efficient downloading, including segmented downloads and better error handling.
+- **Web UI** (`web.py`): search, paginate, select several results and queue them. Built with plain `http.server` + [htmx](https://htmx.org) (vendored, no CDN): results load in place with a "Buscando…" indicator, the download list refreshes itself every 3 s. Works without JavaScript too.
+- **Search cache**: each (query, page) is cached in memory, so going back and forth between pages is instant. Cleared on restart.
+- **Mirror fallback**: each result keeps all its mirrors and tries them in order: **Main Server → MediaFire → Pixeldrain**. Posts that only offer Pixeldrain are listed too.
+- **Rate-limit handling**: getcomics (Cloudflare) answers `429` to bursts; requests are retried with backoff (1, 2, 4, 8 s) instead of dropping results.
+- **No silent failures**: an HTTP error page is never saved as a comic; the job shows `error: …` instead.
+- **Kavita-friendly output**:
+  - One folder per series, e.g. `John Constantine, Hellblazer Vol. 14 – Good Intentions (2016)` → `John Constantine - Hellblazer/`.
+  - Zips with broken Unix permissions are rewritten so Kavita can read the pages.
+  - `ComicInfo.xml` `<Volume>` holding the series start year (ComicVine style, e.g. `2024`) is removed, so Kavita doesn't file issues under "Volume 2024".
+- **CLI** (`main.py`): interactive TUI menu or one-shot search, optional `aria2c` downloads.
+
+- **English / Español**: the web UI follows the browser language; the toggle at the top overrides it and is remembered in a cookie (survives image updates).
+
+Not supported: MEGA links. Some file servers show a Cloudflare challenge; in that case the next mirror is used.
 
 ## Planned Features
 - **Enhanced Search Filters**: Implement more advanced filtering options beyond just date and issue number (e.g., publisher, series status).
@@ -15,80 +23,67 @@ A TUI-Based CLI tool to search for and download comics from [getcomics.info](htt
 - **Other Sources**: Extend website options to search and download from other comic/manga websites.
 - **Random Comic Recommendation**: Introduce a feature to recommend random comics for discovery.
 
+# Docker (recommended)
+An image is published to GHCR on every push to `main`:
 
-# Installation
-1.  **Clone the repository:**
-    ```bash
-    git clone https://github.com/UlucKaymak/GetComicsDownloader.git
-    cd GetComicsDownloader
-    ```
-2.  **Install dependencies:**
-    ```bash
-    pip install beautifulsoup4==4.12.2 requests==2.28.2 rich==13.3.4
-    ```
-
-# Usage
-You can run the script in two ways:
-
-## 1. Command-Line Mode
-You can also use command-line arguments to perform a quick search.
-
-**Search for Batman comics:**
-```bash
-python main.py "batman"
+```yaml
+# docker-compose.yml
+services:
+  comics:
+    image: ghcr.io/tomasszesirk/comics-downloader:latest
+    ports:
+      - "5001:5001"
+    volumes:
+      - ./comics:/app/Downloads/Comics   # point this at your Kavita library
+    restart: unless-stopped
 ```
 
-**Search for Spider-Man comics released after 2023:**
 ```bash
-python main.py "spiderman" -date 2023
+docker compose up -d                              # open http://localhost:5001
+docker compose pull && docker compose up -d       # update
 ```
 
-### Command-Line Options
+| Env var        | Default            | Description                                   |
+| -------------- | ------------------ | --------------------------------------------- |
+| `DOWNLOAD_DIR` | `Downloads/Comics` | Download root (relative to `/app`). One subfolder per series. |
+| `PORT`         | `5001`             | Web UI port.                                  |
 
-| Option                | Short | Description                                      |
-| --------------------- | ----- | ------------------------------------------------ |
-| `query`               |       | Search term.     |
-| `--date`              | `-d`  | Filter for comics newer than this date (YYYY). |
-| `--output`            | `-o`  | Download directory (default: `Downloads/Comics`).|
-| `--min`               |       | Minimum issue number filter.                     |
-| `--max`               |       | Maximum issue number filter.                     |
-| `--results`           | `-r`  | Number of results to show (default: 15).         |
-| `--verbose`           | `-v`  | Enable detailed log output.                      |
-| `--aria2c`            | `-a`  | Use aria2c for downloads.                      |
+Notes:
+- GHCR packages are private by default: make the package public or `docker login ghcr.io` with a token that has `read:packages`.
+- The container runs as root, so files are owned by root. Add `user: "1000:1000"` (and create the host folder first) if needed.
+- Images are also tagged `sha-<commit>` to pin a version.
 
-
-## 2. Interactive Mode (Recommended)
-Run the script without any arguments to launch the interactive user interface:
+# CLI
 ```bash
-python main.py
+git clone https://github.com/TomasSzeSirk/getcomics-downloader.git
+cd getcomics-downloader
+pip install requests beautifulsoup4 rich git+https://github.com/Juvenal-Yescas/mediafire-dl
+
+python main.py                 # interactive menu
+python main.py "batman"        # one-shot search
+python web.py                  # web UI without Docker
 ```
-This will open a menu where you can choose to search by query or use a detailed search with more options.
 
-### Global Usage (macOS/Linux)
-For easier global access, you can add a function to your shell's configuration file (e.g., `~/.zshrc` or `~/.bashrc`).
+| Option     | Alias  | Description                                         |
+| ---------- | ------ | --------------------------------------------------- |
+| `query`    |        | Search term.                                        |
+| `-output`  | `--o`  | Download directory (default: `Downloads/Comics`).   |
+| `-min`     |        | Issue number, appended to the search query.         |
+| `-verbose` | `--v`  | Detailed log output.                                |
+| `-aria2c`  | `--a`  | Download with `aria2c` (falls back to `requests`).  |
+| `-date`, `-max`, `-results` | `--d`, `--r` | Accepted but not applied yet. |
 
-1.  **Open your shell configuration file:**
-    ```bash
-    nano ~/.zshrc # or nano ~/.bashrc
-    ```
-2.  **Add the following function to the file.** Make sure to replace `"path/to/your/cloned/repo/main.py"` with the actual path to the `main.py` file in your system.
-    ```bash
-    getcomic(){
-        python3 -W ignore "path/to/your/cloned/repo/main.py" "$@"
-    }
-    ```
-3.  **Save the file and reload your shell configuration:**
-    ```bash
-    source ~/.zshrc # or source ~/.bashrc
-    ```
-4.  **You can now use `getcomic` from anywhere:**
-    ```bash
-    getcomic "batman"
-    ```
-    It supports command-line options too!
-    ```bash
-    getcomic "batman" --aria2c
-    ```
+The interactive menu saves its options to `.config.json`.
+
+# Development
+Tests use only `unittest` with mocked network, and run inside the app image:
+
+```bash
+docker build -t comics-downloader .
+docker run --rm -v "$PWD/tests:/app/tests:ro" comics-downloader python -m unittest discover -s tests -v
+```
+
+CI (`.github/workflows/image.yml`) on every push to `main`: build → tests → smoke test (`GET /` on the running container) → push to GHCR. Nothing is published if a step fails.
 
 ---
-Made with 🎲 by [UlucKaymak](uluckaymak.com)
+Fork of [UlucKaymak/getcomics-downloader](https://github.com/UlucKaymak/getcomics-downloader). Original made with 🎲 by [UlucKaymak](https://uluckaymak.com).

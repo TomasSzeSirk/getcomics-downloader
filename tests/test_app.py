@@ -132,6 +132,18 @@ class Web(unittest.TestCase):
     def test_results_escape_html(self):
         self.assertNotIn("<script>", self.render("<script>x</script>"))
 
+    def test_language_toggle_wins_over_browser_language(self):
+        self.assertEqual(web.pick_lang("a=1; lang=en", "es-AR,es"), "en")
+        self.assertEqual(web.pick_lang("lang=es", "en-US"), "es")
+        self.assertEqual(web.pick_lang(None, "en-US,en"), "en")
+        self.assertEqual(web.pick_lang("", ""), "es")
+        with mock.patch.object(web, "cache", {}), mock.patch.object(web, "GetComics") as GC:
+            GC.return_value.comic_links = {"https://ex.com/a.cbz": "Saga #1"}
+            GC.return_value.page_links = {}
+            html = web.render_results({"q": "saga", "page": "2"}, "en")
+        self.assertIn("Next page", html)
+        self.assertNotIn("Página", html)
+
     def test_pagination_is_outside_download_form(self):
         # regression: inside the form, htmx links inherit hx-target="#jobs" and page 2 never shows
         html = self.render()
