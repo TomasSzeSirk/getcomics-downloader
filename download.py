@@ -30,7 +30,7 @@ def is_aria2c_available() -> bool:
 
 def download_comics(comic_links, download_path, verbose=False, prompt=True, use_aria2c=False):
     for i, (url, title) in enumerate(comic_links.items()):
-        file_name: str
+        file_name = ""
         if verbose:
             console.print(f"Downloading {title} from {url}")
 
