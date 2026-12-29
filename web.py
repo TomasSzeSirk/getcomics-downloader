@@ -110,7 +110,9 @@ def render_results(params):
     next_url = "/?" + urlencode({**params, "page": page + 1})
     return (f'<h3>Resultados para: {escape(q) or "recientes"} (página {page})</h3>'
             f'<form method="post" action="/download" hx-post="/download" hx-target="#jobs" hx-on::after-request="this.reset()"><table>{"".join(rows)}</table>'
-            f'<button>Descargar selección</button> {prev_link}<a href="{escape(next_url)}">Página siguiente →</a></form>')
+            f'<button>Descargar selección</button></form>'
+            # pagination outside the form: inside it, htmx would inherit the form's hx-target="#jobs"
+            f'<p>{prev_link}<a href="{escape(next_url)}">Página siguiente →</a></p>')
 
 
 def render_jobs():

@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 import mediafire_dl
+from getinfo import fetch
 
 import requests
 from rich.console import Console
@@ -35,7 +36,7 @@ def download_comics(comic_links, download_path, verbose=False, prompt=True, use_
             console.print(f"Downloading {title} from {url}")
 
         if url.startswith("_MEDIAFIRE_"):
-            url = requests.head(url[url.index('http'):], allow_redirects=True).url
+            url = fetch(url[url.index('http'):], "head", allow_redirects=True).url
             path = unquote(urlparse(url).path)
             ext = next((e for s in reversed(path.split("/")) if (e := os.path.splitext(s)[1])), None)
             if not ext:
@@ -43,7 +44,7 @@ def download_comics(comic_links, download_path, verbose=False, prompt=True, use_
             file_name = safe_filename(f"{title}{ext}")
 
         if "." not in url.rpartition("/")[-1]:
-            url = requests.head(url, allow_redirects=True).url
+            url = fetch(url, "head", allow_redirects=True).url
 
         if not file_name:
             file_name = safe_filename(unquote(url.rpartition("/")[-1]))
@@ -98,7 +99,8 @@ def download_file(url, filename=None, chunk_size=1024, verbose=False, transient=
         shutil.move(temp_file, destination)
         return
 
-    response = requests.get(url, stream=True)
+    response = fetch(url, stream=True)
+    response.raise_for_status()  # never save an error page as the comic
 
     if response.history and filename.suffix.lower() not in (".cbz", ".cbr", ".cb7", ".pdf", ".zip"):
         filename = filename.parent / unquote(Path(response.url).name)

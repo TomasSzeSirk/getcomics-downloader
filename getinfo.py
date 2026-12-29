@@ -16,10 +16,10 @@ HEADERS = {
 console = Console()
 
 
-def fetch(url):
+def fetch(url, method="get", **kwargs):
     # getcomics (Cloudflare) answers 429 to bursts; back off and retry instead of dropping results
     for wait in (1, 2, 4, 8):
-        response = requests.get(url, headers=HEADERS, timeout=15)
+        response = getattr(requests, method)(url, headers=HEADERS, timeout=15, **kwargs)
         if response.status_code != 429:
             return response
         time.sleep(wait)
