@@ -19,6 +19,7 @@ POST_HTML = """
   <li>Batman Vol 1 (120 MB) :
     <a href="https://getcomics.org/dlds/b1" title="DOWNLOAD NOW">Main Server</a>
     <a href="https://www.mediafire.com/file/b1">Mediafire</a>
+    <a href="https://getcomics.org/dls/px1" title="PIXELDRAIN">PIXELDRAIN</a>
   </li>
   <li>Batman Vol 2 :
     <a href="https://www.mediafire.com/file/b2">Mediafire</a>
@@ -37,16 +38,18 @@ class Scraper(unittest.TestCase):
             gc.get_download_links()
         return gc.comic_links
 
-    def test_main_preferred_mediafire_fallback_and_titles(self):
+    def test_mirrors_grouped_in_fallback_order_with_titles(self):
         self.assertEqual(self.links(resp(POST_HTML)), {
-            "https://getcomics.org/dlds/b1": "Batman Vol 1",                  # main, size stripped
-            "_MEDIAFIRE_https://www.mediafire.com/file/b2": "Batman Vol 2",   # only mediafire in row
+            # main -> mediafire -> pixeldrain, size stripped from title
+            "https://getcomics.org/dlds/b1 _MEDIAFIRE_https://www.mediafire.com/file/b1 https://getcomics.org/dls/px1":
+                "Batman Vol 1",
+            "_MEDIAFIRE_https://www.mediafire.com/file/b2": "Batman Vol 2",   # only mediafire
             "https://getcomics.org/dlds/sin-li": "Batman Collection",         # no <li> -> page title
         })
 
     def test_rate_limit_is_retried(self):
         # regression: 429 from getcomics silently dropped results
-        self.assertIn("https://getcomics.org/dlds/b1", self.links(resp(status=429), resp(POST_HTML)))
+        self.assertIn("Batman Vol 1", self.links(resp(status=429), resp(POST_HTML)).values())
 
 
 class Download(unittest.TestCase):
@@ -55,6 +58,28 @@ class Download(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(download, "download_file") as df:
             download.download_comics({"https://ex.com/f/Batman%20001.cbz": "Batman"}, Path(d), prompt=False)
             self.assertEqual(df.call_args.kwargs["filename"], Path(d, "Batman 001.cbz"))
+
+    def test_falls_back_main_then_mediafire_then_pixeldrain(self):
+        info = mock.Mock(status_code=200, **{"json.return_value": {"name": "Saga 001.cbz"}})
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(download, "fetch", side_effect=[resp(url="https://cdn.ex/Saga.cbz"),      # main head
+                                                              resp(url="https://www.mediafire.com/f/k/s.cbz/file"),  # mediafire resolve
+                                                              resp(url="https://www.mediafire.com/f/k/s.cbz/file"),  # second head (no dot in last segment)
+                                                              resp(url="https://pixeldrain.com/u/AbC1"),  # dls -> pixeldrain
+                                                              info]), \
+             mock.patch.object(download, "download_file", side_effect=[Exception("403"), Exception("mf down"), None]) as df:
+            download.download_comics({"https://getcomics.org/dls/m _MEDIAFIRE_https://www.mediafire.com/f/k https://getcomics.org/dls/p": "Saga"},
+                                     Path(d), prompt=False)
+            self.assertEqual([c.args[0] for c in df.call_args_list],
+                             ["https://cdn.ex/Saga.cbz", "https://www.mediafire.com/f/k/s.cbz/file",
+                              "https://pixeldrain.com/api/file/AbC1?download"])
+            self.assertEqual(df.call_args.kwargs["filename"], Path(d, "Saga 001.cbz"))
+
+    def test_all_mirrors_failing_raises(self):
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(download, "download_file", side_effect=Exception("403")):
+            with self.assertRaises(Exception):
+                download.download_comics({"https://ex.com/a.cbz https://ex.com/b.cbz": "Saga"}, Path(d), prompt=False)
 
     def test_http_error_raises_and_saves_nothing(self):
         # regression: an error page was saved as the comic and reported "listo"
