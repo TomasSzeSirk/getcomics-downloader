@@ -2,7 +2,7 @@
 Search and download comics from [getcomics.org](https://getcomics.org), through a small web UI (Docker) or a terminal CLI. Downloads are organized for [Kavita](https://www.kavitareader.com/).
 
 ## Features
-- **Web UI** (`web.py`): search, paginate, select several results and queue them. Built with plain `http.server` + [htmx](https://htmx.org) (vendored, no CDN): results load in place with a "Buscando…" indicator, the download list refreshes itself every 3 s. Works without JavaScript too.
+- **Web UI** (`web.py`): search, paginate, select several results and queue them. Built with plain `http.server` + [htmx](https://htmx.org) (vendored, no CDN): results load in place with a "Searching…" indicator, the download list refreshes itself every 3 s. Works without JavaScript too.
 - **Search cache**: each (query, page) is cached in memory, so going back and forth between pages is instant. Cleared on restart.
 - **Mirror fallback**: each result keeps all its mirrors and tries them in order: **Main Server → MediaFire → Pixeldrain**. Posts that only offer Pixeldrain are listed too.
 - **Rate-limit handling**: getcomics (Cloudflare) answers `429` to bursts; requests are retried with backoff (1, 2, 4, 8 s) instead of dropping results.
